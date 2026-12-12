@@ -11,7 +11,10 @@
 #include <stdio.h>
 #include <string.h>
 
-long utl_load_binary(const char* fileName, uint8_t* dst) {
+#include "utl.h"
+
+// Loads a file of up to maxSize bytes. Returns its size, or 0 on error
+long utl_load_binary(const char* fileName, uint8_t* dst, long maxSize) {
     FILE *f = fopen(fileName, "rb");
     long fileSize;
 
@@ -23,14 +26,20 @@ long utl_load_binary(const char* fileName, uint8_t* dst) {
     fseek(f, 0, SEEK_END);
     fileSize = ftell(f);
     fseek(f, 0, SEEK_SET); 
+
+    if (fileSize > maxSize) {
+        fprintf(stderr, "Error: file %s is too big (%ld bytes, maximum is %ld)\n", fileName, fileSize, maxSize);
+        fclose(f);
+        return 0;
+    }
     
-    fread(dst, sizeof(uint8_t), fileSize, f);
+    fileSize = fread(dst, sizeof(uint8_t), fileSize, f);
     fclose(f);
 
     return fileSize;
 }
 
-long utl_save_binary(const char* fileName, uint8_t* src) {
+int utl_save_binary(const char* fileName, uint8_t* src) {
     FILE *f = fopen(fileName, "wb");
 
     if (f == NULL) {

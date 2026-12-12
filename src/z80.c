@@ -22,7 +22,15 @@
 #include "utl.h"
 #include "z80.h"
 
-#define MEM_BLOCK_LENGTH 16384
+#define MEM_LENGTH          0x10000
+#define MEM_BLOCK_LENGTH    0x4000
+#define RAM_START           0x4000
+#define RAM_LENGTH          (MEM_LENGTH - RAM_START)
+
+#define Z80_HEADER_LENGTH   30
+#define Z80_V2_EXTRA_LENGTH 23
+#define Z80_RAW_BLOCK       0xFFFF
+#define SNA_HEADER_LENGTH   27
 
 #define INT_T_STATES        13
 #define INT_IM2_T_STATES    19
@@ -60,59 +68,73 @@ unsigned int getParity(uint8_t value) {
     return count % 2 == 0;
 }
 
-void uncompressData(uint8_t* src, uint8_t* dst, uint16_t length) {
-    uint8_t* block_end = dst + MEM_BLOCK_LENGTH;
-    for (int i = 0; i < length && dst < block_end; i++) {
-        if (*src == 0xED && *(src + 1) == 0xED) {
-            for (int j = 0; j < *(src + 2); j++) {
-                *dst = *(src + 3);
-                dst++;
+static uint16_t readWord(const uint8_t* src) {
+    return src[0] + (src[1] << 8);
+}
+
+// Expands the runs (ED ED count value) of a .z80 data block. Never reads or writes out of bounds.
+// Returns false if there is not enough data to fill the destination
+static bool uncompressData(const uint8_t* src, long srcLength, uint8_t* dst, long dstLength) {
+    const uint8_t* srcEnd = src + srcLength;
+    uint8_t* dstEnd = dst + dstLength;
+
+    while (src < srcEnd && dst < dstEnd) {
+        if (srcEnd - src >= 4 && src[0] == 0xED && src[1] == 0xED) {
+            for (int i = 0; i < src[2] && dst < dstEnd; i++) {
+                *dst++ = src[3];
             }
             src += 4;
         } else {
-            *dst = *src;
-            src++;
-            dst++;
-        } 
+            *dst++ = *src++;
+        }
     }
+    return dst == dstEnd;
 }
 
-void loadZ80(char* fileName, uint8_t* dst) {
-    uint8_t* bfr = (uint8_t *) calloc(48 * 1024, sizeof(uint8_t));
-    uint16_t dataIndex = 0;
+// Version 1: a single block with the 48K of RAM
+static bool loadZ80V1Data(const uint8_t* bfr, long fileSize, uint8_t* dst) {
+    const uint8_t* data = bfr + Z80_HEADER_LENGTH;
+    long dataLength = fileSize - Z80_HEADER_LENGTH;
+    bool isCompressed = bfr[12] != 0xFF && (bfr[12] & 0x20);
 
-    long fileSize = utl_load_binary(fileName, bfr);
+    if (isCompressed) {
+        return uncompressData(data, dataLength, dst + RAM_START, RAM_LENGTH);
+    }
+    if (dataLength < RAM_LENGTH) {
+        return false;
+    }
+    memcpy(dst + RAM_START, data, RAM_LENGTH);
+    return true;
+}
 
-    // first header
-    z80.a   = bfr[0];
-    z80.f   = bfr[1];
-    z80.bc  = bfr[2] + bfr[3] * 256;
-    z80.hl  = bfr[4] + bfr[5] * 256;
-    z80.pc  = bfr[6] + bfr[7] * 256;
-    z80.sp  = bfr[8] + bfr[9] * 256;
-    z80.i   = bfr[10];
-    z80.r = (bfr[11] & 0x7F) | ((bfr[12] & 0x01) << 7);
+// Versions 2 and 3: a second header and one block for each 16K page
+static bool loadZ80V2Data(const uint8_t* bfr, long fileSize, uint8_t* dst) {
+    uint16_t extraLength = readWord(&bfr[30]);
+    long dataIndex = Z80_HEADER_LENGTH + 2 + extraLength;
 
-    z80.de  = bfr[13] + bfr[14] * 256;
-    z80.bc2 = bfr[15] + bfr[16] * 256;
-    z80.de2 = bfr[17] + bfr[18] * 256;
-    z80.hl2 = bfr[19] + bfr[20] * 256;
-    z80.af2 = bfr[22] + bfr[21] * 256;
-    z80.iy  = bfr[23] + bfr[24] * 256;
-    z80.ix  = bfr[25] + bfr[26] * 256;
-    z80._iff1 = bfr[27];
-    z80._iff2 = bfr[28];
-    z80.imode = bfr[29] & 0x03;
+    if (extraLength < Z80_V2_EXTRA_LENGTH || dataIndex > fileSize) {
+        return false;
+    }
 
-    // second header
-    z80.pc = bfr[32] + bfr[33] * 256;
+    // Hardware modes 3 (version 2) and 4 (version 3) are the first ones of the 128K models
+    if (bfr[34] >= (extraLength == Z80_V2_EXTRA_LENGTH ? 3 : 4)) {
+        fprintf(stderr, "Error: only 48K snapshots are supported\n");
+        return false;
+    }
 
-    // data blocks
-    dataIndex = 30 + (bfr[30] + bfr[31] * 256) + 2;
-    while (dataIndex < fileSize) {
-        uint16_t dataLength = bfr[dataIndex] + bfr[dataIndex + 1] * 256;
-        uint16_t dstAddress;
-        switch(bfr[dataIndex + 2]) {
+    while (dataIndex + 3 <= fileSize) {
+        uint16_t dataLength = readWord(&bfr[dataIndex]);
+        uint8_t page = bfr[dataIndex + 2];
+        bool isRaw = dataLength == Z80_RAW_BLOCK;
+        long storedLength = isRaw ? MEM_BLOCK_LENGTH : dataLength;
+        uint16_t dstAddress = 0;
+
+        dataIndex += 3;
+        if (dataIndex + storedLength > fileSize) {
+            return false;
+        }
+
+        switch (page) {
             case 8:
                 dstAddress = 0x4000;
                 break;
@@ -123,45 +145,94 @@ void loadZ80(char* fileName, uint8_t* dst) {
                 dstAddress = 0xC000;
                 break;
         }
-        dataIndex += 3;
 
-        uncompressData(&bfr[dataIndex], &dst[dstAddress], dataLength);
-        dataIndex += dataLength;
-    }    
-
-    free(bfr);
+        // Other pages (e.g. the ROM of an interface) are skipped
+        if (dstAddress) {
+            if (isRaw) {
+                memcpy(&dst[dstAddress], &bfr[dataIndex], MEM_BLOCK_LENGTH);
+            } else if (!uncompressData(&bfr[dataIndex], storedLength, &dst[dstAddress], MEM_BLOCK_LENGTH)) {
+                return false;
+            }
+        }
+        dataIndex += storedLength;
+    }
+    return true;
 }
 
-void loadSNA(char* fileName, uint8_t* dst) {
-    uint8_t* bfr = (uint8_t *) calloc(64 * 1024, sizeof(uint8_t));
-    utl_load_binary(fileName, bfr);
+bool loadZ80(char* fileName, uint8_t* dst) {
+    uint8_t* bfr = (uint8_t *) calloc(MEM_LENGTH, sizeof(uint8_t));
+    long fileSize = utl_load_binary(fileName, bfr, MEM_LENGTH);
+    bool isV1 = readWord(&bfr[6]) != 0;
+
+    if (fileSize < Z80_HEADER_LENGTH + 2 ||
+        !(isV1 ? loadZ80V1Data(bfr, fileSize, dst) : loadZ80V2Data(bfr, fileSize, dst))) {
+        free(bfr);
+        return false;
+    }
+
+    z80.a   = bfr[0];
+    z80.f   = bfr[1];
+    z80.bc  = readWord(&bfr[2]);
+    z80.hl  = readWord(&bfr[4]);
+    z80.pc  = readWord(&bfr[isV1 ? 6 : 32]);
+    z80.sp  = readWord(&bfr[8]);
+    z80.i   = bfr[10];
+    z80.r   = (bfr[11] & 0x7F) | ((bfr[12] & 0x01) << 7);
+
+    z80.de  = readWord(&bfr[13]);
+    z80.bc2 = readWord(&bfr[15]);
+    z80.de2 = readWord(&bfr[17]);
+    z80.hl2 = readWord(&bfr[19]);
+    z80.af2 = bfr[22] + (bfr[21] << 8);
+    z80.iy  = readWord(&bfr[23]);
+    z80.ix  = readWord(&bfr[25]);
+    z80._iff1 = bfr[27];
+    z80._iff2 = bfr[28];
+    z80.imode = bfr[29] & 0x03;
+
+    free(bfr);
+    return true;
+}
+
+bool loadSNA(char* fileName, uint8_t* dst) {
+    uint8_t* bfr = (uint8_t *) calloc(MEM_LENGTH, sizeof(uint8_t));
+    long fileSize = utl_load_binary(fileName, bfr, MEM_LENGTH);
+
+    if (fileSize < SNA_HEADER_LENGTH + RAM_LENGTH) {
+        free(bfr);
+        return false;
+    }
 
     // header
     z80.i   = bfr[0];
 
-    z80.hl2 = bfr[1] + bfr[2] * 256;
-    z80.de2 = bfr[3] + bfr[4] * 256;
-    z80.bc2 = bfr[5] + bfr[6] * 256;
-    z80.af2 = bfr[7] + bfr[8] * 256;
+    z80.hl2 = readWord(&bfr[1]);
+    z80.de2 = readWord(&bfr[3]);
+    z80.bc2 = readWord(&bfr[5]);
+    z80.af2 = readWord(&bfr[7]);
 
-    z80.hl  = bfr[9] + bfr[10] * 256;
-    z80.de  = bfr[11] + bfr[12] * 256;
-    z80.bc  = bfr[13] + bfr[14] * 256;
+    z80.hl  = readWord(&bfr[9]);
+    z80.de  = readWord(&bfr[11]);
+    z80.bc  = readWord(&bfr[13]);
 
-    z80.iy  = bfr[15] + bfr[16] * 256;
-    z80.ix  = bfr[17] + bfr[18] * 256;
+    z80.iy  = readWord(&bfr[15]);
+    z80.ix  = readWord(&bfr[17]);
+
+    // Only IFF2 is stored. The snapshot is resumed with a RETN, which copies it to IFF1
+    z80._iff1 = z80._iff2 = (bfr[19] & 0x04) != 0;
 
     z80.r   = bfr[20];
-    z80.af  = bfr[21] + bfr[22] * 256;
-    z80.sp  = bfr[23] + bfr[24] * 256;
+    z80.af  = readWord(&bfr[21]);
+    z80.sp  = readWord(&bfr[23]);
     z80.imode = bfr[25] & 0x03;
 
     // data blocks
-    memcpy(dst + 0x4000, bfr + 27, sizeof(uint8_t) * 1024 * 48);
-    z80.pc = dst[z80.sp] + (dst[z80.sp + 1] << 8);
+    memcpy(dst + RAM_START, bfr + SNA_HEADER_LENGTH, RAM_LENGTH);
+    z80.pc = dst[z80.sp] + (dst[(uint16_t) (z80.sp + 1)] << 8);
     z80.sp += 2;
 
     free(bfr);
+    return true;
 }
 
 void not_imp() {
@@ -198,20 +269,18 @@ void z80_voidRenderFunc() {
 void z80_init(Z80InitData* z80InitData) {
     z80_reset(z80);
 
-    if (z80InitData->ramFileName) {
-        if (!utl_has_file_extension(z80InitData->ramFileName, ".z80") && 
-            !utl_has_file_extension(z80InitData->ramFileName, ".sna")) {
-            utl_load_binary(z80InitData->ramFileName, z80InitData->memoryPtr);  
-        } else {        
-            utl_load_binary("./bin/rom.bin", z80InitData->memoryPtr);    
-            if (utl_has_file_extension(z80InitData->ramFileName, ".z80")) {
-                loadZ80(z80InitData->ramFileName, z80InitData->memoryPtr);
-            } else if (utl_has_file_extension(z80InitData->ramFileName, ".sna")) {
-                loadSNA(z80InitData->ramFileName, z80InitData->memoryPtr);
-            }
-        }
+    char* fileName = z80InitData->ramFileName;
+    uint8_t* memoryPtr = z80InitData->memoryPtr;
+    bool isZ80 = fileName && utl_has_file_extension(fileName, ".z80");
+    bool isSNA = fileName && utl_has_file_extension(fileName, ".sna");
+
+    if (fileName && !isZ80 && !isSNA) {
+        utl_load_binary(fileName, memoryPtr, MEM_LENGTH);
     } else {
-        utl_load_binary("./bin/rom.bin", z80InitData->memoryPtr);
+        utl_load_binary("./bin/rom.bin", memoryPtr, MEM_LENGTH);
+        if ((isZ80 && !loadZ80(fileName, memoryPtr)) || (isSNA && !loadSNA(fileName, memoryPtr))) {
+            fprintf(stderr, "Error loading snapshot %s: starting from the ROM\n", fileName);
+        }
     }
 
     memReadFunc = z80InitData->memReadFunc;

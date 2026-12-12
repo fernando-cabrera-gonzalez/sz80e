@@ -102,8 +102,8 @@ extern uint8_t numCycles;
     /* ================================================================ */
 
 unsigned int getParity(uint8_t value);
-void loadZ80(char *fileName, uint8_t* dst);
-void loadSNA();
+bool loadZ80(char* fileName, uint8_t* dst);
+bool loadSNA(char* fileName, uint8_t* dst);
 
     /* ================================================================ */
     /*                          Z80 FUNCTIONS                           */
