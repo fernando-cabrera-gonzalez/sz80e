@@ -46,6 +46,8 @@ uint8_t niSize = 0;
 Opcode* opcodePtr;
 uint16_t extraPrefixBytes;
 
+bool cpmCallsEnabled = false;
+
 Z80MemReadFunc memReadFunc;
 Z80MemWriteFunc memWriteFunc;
 Z80IOReadFunc ioReadFunc;
@@ -272,6 +274,9 @@ void z80_init(Z80InitData* z80InitData) {
     uint8_t* memoryPtr = z80InitData->memoryPtr;
     bool isZ80 = fileName && utl_has_file_extension(fileName, ".z80");
     bool isSNA = fileName && utl_has_file_extension(fileName, ".sna");
+
+    // CALL 5 is only a CP/M system call for CP/M programs (e.g. ZEXDOC)
+    cpmCallsEnabled = fileName && utl_has_file_extension(fileName, ".com");
 
     if (fileName && !isZ80 && !isSNA) {
         utl_load_binary(fileName, memoryPtr, MEM_LENGTH);

@@ -96,6 +96,7 @@ typedef struct {
 
 extern Z80 z80;
 extern uint8_t numCycles;
+extern bool cpmCallsEnabled;
 
     /* ================================================================ */
     /*                           MISC FUNCTIONS                         */
