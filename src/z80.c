@@ -44,7 +44,6 @@ uint16_t notImplementedList[256];
 uint8_t niSize = 0;
  
 Opcode* opcodePtr;
-uint16_t extraPrefixCount;
 uint16_t extraPrefixBytes;
 
 Z80MemReadFunc memReadFunc;
@@ -312,80 +311,59 @@ void z80_reset() {
 // so prefixed instructions (CB, ED, DD, FD, DDCB, FDCB) increment it more than once.
 static uint8_t m1Count = 0;
 
+// Any number of DD / FD prefixes can precede an instruction, but only the last one counts and only if
+// the instruction has an IX / IY form. Each of the others takes 1 byte and 4 T-states, like a NOP.
+// Opcode tables already include the prefixes that are part of the instruction.
 Opcode* z80_fetchAndDecode() {
     uint8_t op;
     uint8_t prefix = 0;
+    uint16_t prefixCount = 0;
     uint16_t pc = z80.pc;
+    Opcode* instr;
 
     m1Count = 0;
-    extraPrefixCount = 0;
-    extraPrefixBytes = 0;
-    numCycles = 0;
 
     while (1) {
         op = memReadFunc(pc++);
         m1Count++;
 
-        // DD / FD
-        if (op == 0xDD || op == 0xFD) {
-            if (prefix == op) {
-                extraPrefixCount++;
-            }
-            prefix = op;
-            continue;
+        if (op != 0xDD && op != 0xFD) {
+            break;
         }
-
-        // ED
-        if (op == 0xED) {
-            extOpcode = memReadFunc(pc++);
-            m1Count++;
-            extraPrefixBytes = extraPrefixCount;
-            numCycles = extraPrefixCount * 4;
-            return &extOpcodePtrs[extOpcode];
-        }
-
-        // CB
-        if (op == 0xCB) {
-            if (prefix == 0xDD) {
-                pc++;
-                extBitOpcode = memReadFunc(pc++);
-                extraPrefixBytes = extraPrefixCount;
-                numCycles = extraPrefixCount * 4;
-                return &ixBitOpcodePtrs[extBitOpcode];
-            }
-            if (prefix == 0xFD) {
-                pc++;
-                extBitOpcode = memReadFunc(pc++);
-                extraPrefixBytes = extraPrefixCount;
-                numCycles = extraPrefixCount * 4;
-                return &iyBitOpcodePtrs[extBitOpcode];
-            }
-
-            extOpcode = memReadFunc(pc++);
-            m1Count++;
-            extraPrefixBytes = extraPrefixCount; 
-            numCycles = extraPrefixCount * 4;
-            return &bitOpcodePtrs[extOpcode];
-        }
-
-        break;
+        prefix = op;
+        prefixCount++;
     }
 
-    Opcode* instr;
-    if (prefix == 0xDD || prefix == 0xFD) {
-        Opcode* opcode = prefix == 0xDD ? &ixOpcodePtrs[op] : &iyOpcodePtrs[op];
-        if (opcode->ptr != &not_imp) {
-            extraPrefixBytes = extraPrefixCount;
+    bool isIndexed = false;
+
+    if (op == 0xED) {
+        extOpcode = memReadFunc(pc++);
+        m1Count++;
+        instr = &extOpcodePtrs[extOpcode];
+    } else if (op == 0xCB) {
+        if (prefix) {
+            pc++;       // Displacement
+            extBitOpcode = memReadFunc(pc++);
+            instr = prefix == 0xDD ? &ixBitOpcodePtrs[extBitOpcode] : &iyBitOpcodePtrs[extBitOpcode];
+            isIndexed = true;
         } else {
-            extraPrefixBytes = extraPrefixCount + 1;
-            m1Count--;      // Only the prefixes are consumed: the opcode is fetched (and counted) in the next step
+            extOpcode = memReadFunc(pc++);
+            m1Count++;
+            instr = &bitOpcodePtrs[extOpcode];
         }
-        return opcode;
+    } else {
+        instr = &opcodePtrs[op];
+        if (prefix) {
+            Opcode* indexedInstr = prefix == 0xDD ? &ixOpcodePtrs[op] : &iyOpcodePtrs[op];
+            if (indexedInstr->ptr != &not_imp) {
+                instr = indexedInstr;
+                isIndexed = true;
+            }
+        }
     }
-    else instr = &opcodePtrs[op];
 
-    extraPrefixBytes = extraPrefixCount;
-    numCycles = extraPrefixCount * 4;
+    extraPrefixBytes = isIndexed ? prefixCount - 1 : prefixCount;
+    numCycles = extraPrefixBytes * 4;
 
     return instr;
 }
