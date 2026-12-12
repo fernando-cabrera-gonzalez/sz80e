@@ -23,6 +23,7 @@ void ld_i_a();
 void adc_hl_bc();
 void ld_bc_nni();
 void reti();
+void retn();
 void ld_r_a();
 void sbc_hl_de();
 void ld_nni_de();
@@ -30,8 +31,11 @@ void im_1();
 void adc_hl_de();
 void ld_de_nni();
 void im_2();
+void ld_a_i();
 void ld_a_r();
 void sbc_hl_hl();
+void ld_nni_hl_ext();
+void ld_hl_nni_ext();
 void rrd();
 void adc_hl_hl();
 void rld();
@@ -48,6 +52,15 @@ bool cpir();
 bool lddr();
 bool cpdr();
 
+void ini();
+void ind();
+void outi();
+void outd();
+bool inir();
+bool indr();
+bool otir();
+bool otdr();
+
 void in_b_ci();
 void in_c_ci();
 void in_d_ci();
@@ -55,6 +68,7 @@ void in_e_ci();
 void in_h_ci();
 void in_l_ci();
 void in_a_ci();
+void in_f_ci();
 
 void out_ci_b();
 void out_ci_c();
@@ -63,5 +77,6 @@ void out_ci_e();
 void out_ci_h();
 void out_ci_l();
 void out_ci_a();
+void out_ci_0();
 
 #endif
