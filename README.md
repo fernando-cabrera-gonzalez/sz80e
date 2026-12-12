@@ -5,11 +5,12 @@ This project implements an emulator for the Zilog Z80 microprocessor, written in
 
 ## Features
 
-- Emulation of the documented [Z80 instruction set](https://clrhome.org/table/).
+- Emulation of the full [Z80 instruction set](https://clrhome.org/table/), including undocumented instructions (but not the undocumented flags, bits 3 and 5 of F).
+- Maskable interrupts (modes 0, 1 and 2) with the timing and vectors of a ZX Spectrum.
 - Runs as a standalone program or linked as a static library.
 - Modular and easy-to-understand structure.
 - Includes tests and debugging utilities.
-- Compatible with binaries and [.Z80](https://worldofspectrum.org/faq/reference/z80format.htm) / [.SNA](https://worldofspectrum.org/faq/reference/formats.htm) snapshots.
+- Compatible with binaries and 48K snapshots: [.Z80](https://worldofspectrum.org/faq/reference/z80format.htm) (versions 1, 2 and 3) and [.SNA](https://worldofspectrum.org/faq/reference/formats.htm).
 - Passes all ZEXDOC tests (see https://github.com/agn453/ZEXALL), which are included.
 - Visual Studio Code tasks provided for building and debugging.
 
@@ -18,7 +19,7 @@ This project implements an emulator for the Zilog Z80 microprocessor, written in
 - `src/`: Source code of the emulator.
 - `inc/`: Header files.
 - `bin/`: Binaries (ROM and test files).
-- `makefile`: Alternative build script.
+- `makefile`: Build script.
 - `README.md`: This file.
 
 ## Requirements
@@ -32,19 +33,19 @@ This project implements an emulator for the Zilog Z80 microprocessor, written in
 ## Standalone
 
 Build the Z80 core + test as a standalone program:
-- run VS Code task "Build z80 emulator" or
+- run VS Code task "Build z80emu" or
 - run "make z80emu" or
 - run:
 
 ```sh
-gcc -g ./src/main.c ./src/dbg.c ./src/mem_test.c ./src/opcodes.c ./src/opcodes_bit.c ./src/opcodes_ext.c ./src/opcodes_ix.c ./src/opcodes_iy.c ./src/opcodes_main.c ./src/utl.c ./src/z80.c -I./inc -o ./z80emu
+gcc -g ./src/main.c ./src/dbg.c ./src/mem_test.c ./src/opcodes.c ./src/opcodes_bit.c ./src/opcodes_ext.c ./src/opcodes_ix.c ./src/opcodes_iy.c ./src/opcodes_main.c ./src/utl.c ./src/utl_public.c ./src/z80.c -I./inc -o ./z80emu
 ```
 
 - You can run the emulator with the following commands.<br>If no argument is given, only the ROM will be loaded (use ./bin/zexdoc.com for running the ZEXDOC test suite):
 
 ```sh
 z80emu.exe [binary / .z80 / .sna file]    (Windows)
-z80emu     [binary / .z80 / .sna file]    (Linux)
+./z80emu   [binary / .z80 / .sna file]    (Linux)
 ```
 ## Static library + TEST
 
@@ -54,8 +55,8 @@ Build the Z80 core as a static library that can be linked from external programs
 - run:
 
 ```sh
-gcc -c ./src/dbg.c ./src/opcodes.c ./src/opcodes_bit.c ./src/opcodes_ext.c ./src/opcodes_ix.c ./src/opcodes_iy.c ./src/opcodes_main.c ./src/utl.c ./src/z80.c -I./inc
-ar rcs libz80emu.a dbg.o opcodes.o opcodes_bit.o opcodes_ext.o opcodes_ix.o opcodes_iy.o opcodes_main.o utl.o z80.o
+gcc -c ./src/dbg.c ./src/opcodes.c ./src/opcodes_bit.c ./src/opcodes_ext.c ./src/opcodes_ix.c ./src/opcodes_iy.c ./src/opcodes_main.c ./src/utl.c ./src/utl_public.c ./src/z80.c -I./inc
+ar rcs libz80emu.a dbg.o opcodes.o opcodes_bit.o opcodes_ext.o opcodes_ix.o opcodes_iy.o opcodes_main.o utl.o utl_public.o z80.o
 ```
 
 Build the Z80 static library test:
@@ -71,7 +72,7 @@ gcc ./src/main.c ./src/mem_test.c -I./inc -L. -lz80emu -o ./z80emu_test
 
 ```sh
 z80emu_test.exe [binary / .z80 / .sna file]    (Windows)
-z80emu_test     [binary / .z80 / .sna file]    (Linux)
+./z80emu_test   [binary / .z80 / .sna file]    (Linux)
 ```
 ## How to add the Z80 core to your projects
 
@@ -88,8 +89,8 @@ If you want to use the Z80 core in your personal projects follow these steps:
 4) From your project you will need to call the 2 functions in the 'Z80 INTERFACE' section of 'z80_public.h':
     - Call 'z80_init()' at the beginning for initializing the z80 emulator providing:
         - A file to load in memory in one of these formats and that can be provided in the first argument of command line:
-            - A binary that will be loaded at address 0x000 of the memory.
-            - A .z80 or a .sna file with a snapshot that will be loaded at address 0x4000 or higher, keeping the ROM at address from 0x000 to 0x3FFF.
+            - A binary that will be loaded at address 0x000 of the memory. If its extension is .com, the CP/M functions for printing text (CALL 5) are also emulated.
+            - A .z80 or a .sna file with a snapshot that will be loaded at address 0x4000 or higher, keeping the ROM at address from 0x000 to 0x3FFF. If it cannot be loaded, only the ROM is.
             - If no file is provided, only the ROM will be loaded at address 0x000.
         - A pointer to a Z80InitData struct (see 'z80_public.h') with:
             - A pointer to the memory buffer you defined.
@@ -101,6 +102,7 @@ If you want to use the Z80 core in your personal projects follow these steps:
     - Optionally, call 'utl_check_keyboard()' which will read the keyboard, triggering the user debugger if 'd' is pressed (it also returns the key pressed).
     - Call the 'z80_update()' function every time you want to update the emulator state. It will return the number of cycles elapsed.
       Optionally, if memory contention is present, you can add the additional number of contended cycles to the total, as in the example.
+    - Optionally, call 'z80_setInt()' to request a maskable interrupt (e.g. once per frame in a ZX Spectrum).
 
 ## Debugger
 
@@ -111,9 +113,9 @@ Best performance, no debugging at all.
 
 #### - DEBUG_LEVEL_USER:
 
-At any point during execution, you can press ESC to invoke the debugger. Once inside, the following commands are available:
+At any point during execution, you can press 'd' to invoke the debugger (ESC exits z80emu). Programs that use the library can invoke it by calling 'z80_debug()'. Once inside, the following commands are available:
 ```text
-help             List avalilable commands.
+help             List available commands.
 br+ <address>    Add a breakpoint at the specified address.
 br- <address>    Remove breakpoint at the specified address.
 brl              List breakpoints.
