@@ -234,17 +234,23 @@ void z80_reset() {
     z80._halt = false;
 }
 
+// Number of M1 (opcode fetch) cycles of the current instruction. Each one increments R,
+// so prefixed instructions (CB, ED, DD, FD, DDCB, FDCB) increment it more than once.
+static uint8_t m1Count = 0;
+
 Opcode* z80_fetchAndDecode() {
     uint8_t op;
     uint8_t prefix = 0;
     uint16_t pc = z80.pc;
 
+    m1Count = 0;
     extraPrefixCount = 0;
     extraPrefixBytes = 0;
     numCycles = 0;
 
     while (1) {
         op = memReadFunc(pc++);
+        m1Count++;
 
         // DD / FD
         if (op == 0xDD || op == 0xFD) {
@@ -258,6 +264,7 @@ Opcode* z80_fetchAndDecode() {
         // ED
         if (op == 0xED) {
             extOpcode = memReadFunc(pc++);
+            m1Count++;
             extraPrefixBytes = extraPrefixCount;
             numCycles = extraPrefixCount * 4;
             return &extOpcodePtrs[extOpcode];
@@ -281,6 +288,7 @@ Opcode* z80_fetchAndDecode() {
             }
 
             extOpcode = memReadFunc(pc++);
+            m1Count++;
             extraPrefixBytes = extraPrefixCount; 
             numCycles = extraPrefixCount * 4;
             return &bitOpcodePtrs[extOpcode];
@@ -296,6 +304,7 @@ Opcode* z80_fetchAndDecode() {
             extraPrefixBytes = extraPrefixCount;
         } else {
             extraPrefixBytes = extraPrefixCount + 1;
+            m1Count--;      // Only the prefixes are consumed: the opcode is fetched (and counted) in the next step
         }
         return opcode;
     }
@@ -307,8 +316,12 @@ Opcode* z80_fetchAndDecode() {
     return instr;
 }
 
+static inline void z80_inc_r_by(uint8_t count) {
+    z80.r = (z80.r & 0x80) | ((z80.r + count) & 0x7f);
+}
+
 static inline void z80_inc_r() {
-    z80.r = (z80.r & 0x80) | ((z80.r + 1) & 0x7f);
+    z80_inc_r_by(1);
 }
 
 Opcode* z80_step() {
@@ -321,7 +334,7 @@ Opcode* z80_step() {
 
     opcodePtr = z80_fetchAndDecode();
     z80.pc += opcodePtr->numBytes + extraPrefixBytes;
-    z80_inc_r();
+    z80_inc_r_by(m1Count);
 
     if (opcodePtr->numCyclesNotMet == 0) {
         opcodePtr->ptr();
