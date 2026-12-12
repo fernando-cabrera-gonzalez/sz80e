@@ -91,6 +91,7 @@ typedef struct {
     bool _iff2;
 
     bool _halt;
+    bool _eiDelay;      // The last instruction was EI
 } Z80;
 
 extern Z80 z80;

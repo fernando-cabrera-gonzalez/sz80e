@@ -24,6 +24,10 @@
 
 #define MEM_BLOCK_LENGTH 16384
 
+#define INT_T_STATES        13
+#define INT_IM2_T_STATES    19
+#define HALT_T_STATES       4
+
 Z80 z80;
 uint8_t numCycles;
 
@@ -232,6 +236,7 @@ void z80_reset() {
     z80._iff1 = z80._iff2 = false;
 
     z80._halt = false;
+    z80._eiDelay = false;
 }
 
 // Number of M1 (opcode fetch) cycles of the current instruction. Each one increments R,
@@ -351,8 +356,36 @@ Opcode* z80_step() {
     return opcodePtr;
 }
 
+static void z80_acceptInt() {
+    uint16_t oldPC = z80.pc;
+
+    z80._int = false;
+    z80._halt = false;
+    z80._iff1 = false;
+    z80._iff2 = false;
+
+    z80_inc_r();
+    push(oldPC);
+
+    if (z80.imode == 2) {
+        // No device drives the data bus of a Spectrum, so the low byte of the vector address is 0xFF
+        uint16_t ivtAddress = (z80.i << 8) | 0xFF;
+        z80.pc = memReadFunc(ivtAddress) + (memReadFunc(ivtAddress + 1) << 8);
+        numCycles += INT_IM2_T_STATES;
+    } else {
+        // For the same reason, the instruction read in IM 0 is 0xFF (RST 38h): the same as IM 1
+        z80.pc = 0x0038;
+        numCycles += INT_T_STATES;
+    }
+
+    #if DEBUG_LEVEL == DEBUG_LEVEL_FULL
+    printf("\n*************** INT %d! PC = 0x%04x -> 0x%04x\n\n", z80.imode, oldPC, z80.pc);
+    #endif
+}
+
 uint8_t z80_update() {
     numCycles = 0;
+    z80._eiDelay = false;
 
     #if DEBUG_LEVEL == DEBUG_LEVEL_USER
     if (dbg_requested) {
@@ -382,34 +415,15 @@ uint8_t z80_update() {
         #endif
     } else {
         z80_inc_r();
+        numCycles = HALT_T_STATES;
     }
 
-    if (z80._int) {
+    // Interrupts are not accepted right after EI, but after the next instruction
+    if (z80._int && !z80._eiDelay) {
         renderFunc();
 
         if (z80._iff1) {
-            z80._int = false;
-            z80._halt = false;
-            z80._iff1 = false;
-            z80._iff2 = false;
-            
-            z80_inc_r();
-            push(z80.pc);
-            switch(z80.imode) {
-                case 1:
-                    #if DEBUG_LEVEL == DEBUG_LEVEL_FULL
-                    printf("\n*************** INT 1! PC = 0x%02x -> 0x0038\n\n", z80.pc);
-                    #endif
-                    z80.pc = 0x0038;
-                    break;
-                case 2:
-                    uint16_t ivtAddress = z80.i << 8;
-                    #if DEBUG_LEVEL == DEBUG_LEVEL_FULL
-                    printf("\n*************** INT 2! PC = 0x%02x -> 0x%04x\n\n", z80.pc, memReadFunc(ivtAddress) + (memReadFunc(ivtAddress + 1) << 8));
-                    #endif
-                    z80.pc = memReadFunc(ivtAddress) + (memReadFunc(ivtAddress + 1) << 8);
-                    break;
-            }               
+            z80_acceptInt();
         } else {
             z80._int = false;
         }

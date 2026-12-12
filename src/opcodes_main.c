@@ -1464,6 +1464,7 @@ void jp_m_nn() {
 
 void ei() {
     z80._iff1 = z80._iff2 = true;
+    z80._eiDelay = true;
 }
 
 bool call_m_nn() {
